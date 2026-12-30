@@ -155,7 +155,7 @@ func stopService() error { return withService(stopIfRunning) }
 // can read it and ordinary users cannot replace it.
 func installService(o options) error {
 	return withManager(func(m *mgr.Mgr) error {
-		if o.simulate {
+		if o.simulate || o.simulateTrue {
 			return errors.New("the simulated generator cannot be installed as a service")
 		}
 		if o.dir != "" {

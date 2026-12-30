@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"infnoise-wheel/internal/sp80090b"
+	"infnoise-wheel/internal/trng"
 )
 
 // Settings are everything the administrator can configure.
@@ -34,7 +35,11 @@ type Settings struct {
 	SpinSeconds int     `json:"spinSeconds"`
 	ShowNIST    bool    `json:"showNist"`
 	Threshold   float64 `json:"threshold"`
+	KeyType     string  `json:"keyType"` // "auto", "infnoise" or "truerng"
 	KeySerial   string  `json:"keySerial"`
+
+	HideFallback bool `json:"hideFallback"` // do not tell the public about computer draws
+	RequireKey   bool `json:"requireKey"`   // never draw with the computer
 }
 
 // DefaultSettings returns the first-run configuration.
@@ -43,9 +48,12 @@ func DefaultSettings() Settings {
 		PublicAddr: "127.0.0.1", PublicPort: 8080,
 		AdminAddr: "127.0.0.1", AdminPort: 8081,
 		TrustedProxies: []string{"127.0.0.0/8", "::1/128"},
-		Language:       "auto", SpinSeconds: 8, Threshold: sp80090b.DefaultClaim,
+		Language:       "auto", SpinSeconds: 8, Threshold: sp80090b.DefaultClaim, KeyType: string(trng.KindAny),
 	}
 }
+
+// Key returns the hardware key the administrator chose.
+func (s Settings) Key() trng.Key { return trng.Key{Kind: trng.Kind(s.KeyType), Serial: s.KeySerial} }
 
 // Error is a problem the web pages translate by its code.
 type Error string
@@ -66,6 +74,7 @@ const (
 	ErrNoNames    = Error("no_names")
 	ErrSpinning   = Error("spinning")
 	ErrNoKey      = Error("no_key")
+	ErrNoTRNG     = Error("no_trng")
 	ErrNISTActive = Error("nist_running")
 )
 
@@ -117,6 +126,9 @@ func (s Settings) Normalize() (Settings, error) {
 	if !slices.Contains([]string{"auto", "en", "fr", "es"}, s.Language) {
 		return s, ErrLanguage
 	}
+	if !slices.Contains([]string{string(trng.KindAny), string(trng.KindInfnoise), string(trng.KindTrueRNG)}, s.KeyType) {
+		return s, ErrRange
+	}
 	if s.SpinSeconds < 2 || s.SpinSeconds > 60 || !(s.Threshold >= 0.05 && s.Threshold <= 1) || !keySerial.MatchString(s.KeySerial) {
 		return s, ErrRange
 	}
@@ -155,11 +167,13 @@ const (
 	SourceTRNG      = "trng"
 	SourceFallback  = "fallback"
 	SourceSimulated = "simulated"
+	SourceNone      = "none" // draws are paused; never recorded
 )
 
 // NISTResult is a finished entropy assessment.
 type NISTResult struct {
 	Time       time.Time           `json:"time"`
+	Kind       trng.Kind           `json:"kind"`
 	Serial     string              `json:"serial"`
 	Simulated  bool                `json:"simulated"`
 	Samples    int                 `json:"samples"`
@@ -188,6 +202,9 @@ func load(path string) (data, error) {
 	}
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return d, fmt.Errorf("%s is damaged: %w", path, err)
+	}
+	if d.NIST != nil && d.NIST.Kind == "" {
+		d.NIST.Kind = trng.KindInfnoise // saved by version 1.0
 	}
 	if d.Settings, err = d.Settings.Normalize(); err != nil {
 		return d, fmt.Errorf("%s has an invalid setting: %w", path, err)

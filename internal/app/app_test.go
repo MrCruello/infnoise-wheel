@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	crand "crypto/rand"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,14 +23,14 @@ func (f *fakeSource) Read(p []byte) (int, error) {
 	return crand.Read(p)
 }
 func (f *fakeSource) Status() trng.Status { return f.status }
-func (f *fakeSource) SetSerial(string)    {}
-func (f *fakeSource) Capture(_ context.Context, n int, _ func(int, int)) ([]byte, string, error) {
+func (f *fakeSource) Select(trng.Key)     {}
+func (f *fakeSource) Capture(_ context.Context, n int, _ func(int, int)) ([]byte, trng.Key, error) {
 	b := make([]byte, n)
 	crand.Read(b)
 	for i := range b {
 		b[i] &= 1
 	}
-	return b, f.status.Serial, nil
+	return b, trng.Key{Kind: f.status.Kind, Serial: f.status.Serial}, nil
 }
 
 func newApp(t *testing.T, names ...string) (*App, *fakeSource, *time.Time) {
@@ -37,7 +39,7 @@ func newApp(t *testing.T, names ...string) (*App, *fakeSource, *time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := &fakeSource{trng.Status{State: trng.StateHealthy, Serial: "KEY1"}}
+	src := &fakeSource{trng.Status{State: trng.StateHealthy, Kind: trng.KindInfnoise, Serial: "KEY1"}}
 	a.SetSource(src)
 	clock := time.Now()
 	a.now = func() time.Time { return clock }
@@ -204,11 +206,15 @@ func TestNISTVerdict(t *testing.T) {
 	if verdict() != VerdictInactive {
 		t.Error("unplugged key:", verdict())
 	}
-	src.status = trng.Status{State: trng.StateHealthy, Serial: "KEY2"}
+	src.status = trng.Status{State: trng.StateHealthy, Kind: trng.KindInfnoise, Serial: "KEY2"}
 	if verdict() != VerdictOutdated {
 		t.Error("another key:", verdict())
 	}
-	src.status = trng.Status{State: trng.StateHealthy, Serial: "KEY1"}
+	src.status = trng.Status{State: trng.StateHealthy, Kind: trng.KindTrueRNG, Serial: "KEY1"}
+	if verdict() != VerdictOutdated {
+		t.Error("another type of key:", verdict())
+	}
+	src.status = trng.Status{State: trng.StateHealthy, Kind: trng.KindInfnoise, Serial: "KEY1"}
 	*clock = clock.Add(100 * 24 * time.Hour)
 	if verdict() != VerdictOutdated {
 		t.Error("old result:", verdict())
@@ -240,5 +246,91 @@ func TestSettingsValidation(t *testing.T) {
 	s, err := s.Normalize()
 	if err != nil || s.PublicBase != "/wheel" || len(s.TrustedProxies) != 1 || s.TrustedProxies[0] != "10.0.0.5/32" {
 		t.Errorf("%+v %v", s, err)
+	}
+}
+
+func TestComputerDrawsCanBeHiddenFromThePublic(t *testing.T) {
+	a, src, clock := newApp(t, "Ana", "Bob")
+	s := a.Settings()
+	s.HideFallback, s.ShowNIST = true, true
+	if err := a.SetSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	a.Draw() // with the key
+	*clock = clock.Add(time.Minute)
+	if v := a.Public(); v.NIST == nil || v.Source != SourceTRNG {
+		t.Errorf("a healthy key is still shown: %+v", v)
+	}
+	src.status.State = trng.StateMissing
+	a.Draw() // with the computer
+	check := func(when string) {
+		t.Helper()
+		v := a.Public()
+		raw, err := json.Marshal(v)
+		if err != nil || strings.Contains(string(raw), "fallback") || strings.Contains(string(raw), "missing") || v.NIST != nil || v.Source != "" {
+			t.Errorf("%s: the public can tell: %s", when, raw)
+		}
+	}
+	check("spinning")
+	*clock = clock.Add(time.Minute)
+	check("stopped")
+	w := a.Public().Winners
+	if w[0].Source != "" || w[1].Source != SourceTRNG {
+		t.Errorf("a computer draw must have no label, a key draw keeps its own: %+v", w)
+	}
+	if v := a.Admin(); v.Winners[0].Source != SourceFallback || v.Source != SourceFallback || a.Winners()[0].Source != SourceFallback {
+		t.Error("the administrator no longer sees the real source")
+	}
+	src.status = trng.Status{State: trng.StateHealthy, Simulated: true}
+	if v := a.Public(); v.Source != SourceSimulated {
+		t.Error("simulated draws must stay labelled:", v.Source)
+	}
+}
+
+func TestRefusedDrawChangesNothing(t *testing.T) {
+	a, src, clock := newApp(t, "Ana", "Bob", "Eve")
+	s := a.Settings()
+	s.RequireKey, s.AutoRemove = true, true
+	if err := a.SetSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Draw(); err != nil {
+		t.Fatal(err)
+	}
+	*clock = clock.Add(time.Minute)
+	before, _ := os.ReadFile(a.path)
+	src.status.State = trng.StateMissing
+	if err := a.Draw(); err != ErrNoTRNG {
+		t.Fatalf("got %v", err)
+	}
+	if after, _ := os.ReadFile(a.path); string(after) != string(before) {
+		t.Error("a refused draw changed the saved state")
+	}
+	if v := a.Public(); v.Source != SourceNone || v.Spin != nil || len(v.Winners) != 1 || len(v.Entries) != 3 {
+		t.Errorf("%+v", v)
+	}
+	src.status.State = trng.StateHealthy
+	if err := a.Draw(); err != nil {
+		t.Fatal(err)
+	}
+	if v := a.Public(); len(v.Entries) != 2 {
+		t.Errorf("the previous winner should have left: %+v", v.Entries)
+	}
+}
+
+func TestStateOfVersion1Loads(t *testing.T) {
+	dir := t.TempDir()
+	old := `{"settings":{"publicAddr":"127.0.0.1","publicPort":8080,"publicBase":"","adminAddr":"127.0.0.1","adminPort":8081,"adminBase":"","trustedProxies":[],
+"title":"","language":"auto","autoRemove":true,"spinSeconds":8,"showNist":true,"threshold":0.3,"keySerial":"ABC123"},"passwordHash":"x",
+"participants":[{"id":"1","name":"Ana"}],"winners":[{"round":1,"name":"Ana","time":"2026-12-30T00:00:00Z","source":"fallback"}],"round":1,"pendingRemoval":"1",
+"nist":{"time":"2026-12-30T00:00:00Z","serial":"ABC123","simulated":false,"samples":1000000,"minEntropy":0.38,"estimates":[]}}`
+	os.WriteFile(filepath.Join(dir, "state.json"), []byte(old), 0o600)
+	a, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := a.Settings()
+	if s.KeyType != string(trng.KindAny) || s.HideFallback || s.RequireKey || s.KeySerial != "ABC123" || a.data.NIST.Kind != trng.KindInfnoise {
+		t.Errorf("%+v %+v", s, a.data.NIST)
 	}
 }

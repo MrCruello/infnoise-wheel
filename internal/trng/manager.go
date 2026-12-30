@@ -1,4 +1,4 @@
-// Package trng reads random bits from an Infinite Noise TRNG USB key.
+// Package trng reads random bits from an Infinite Noise or TrueRNG USB key.
 package trng
 
 import (
@@ -15,17 +15,40 @@ import (
 // BlockBits is the number of raw bits produced by one USB exchange.
 const BlockBits = 512
 
-// Device is one opened entropy source. Exchange clocks the key for 512 steps and
-// fills in with the pin states sampled at each step.
+// Device is one opened entropy source. Exchange fills in with the next 512 samples:
+// the pin states of an Infinite Noise key, or the output bits of a TrueRNG. A
+// device that keeps sending while nobody reads also has a Flush method.
 type Device interface {
 	Exchange(in *[BlockBits]byte) error
-	Serial() string
+	Key() Key
 	Close() error
 }
 
-// Opener opens the entropy source. serial is empty unless the administrator
+type flusher interface{ Flush() error }
+
+// monitor is the health check made for one kind of key.
+type monitor interface {
+	// block extracts the bits of one exchange into raw and measures them.
+	block(in *[BlockBits]byte, raw []byte) error
+	// resync is told of a block that is thrown away.
+	resync(in *[BlockBits]byte)
+	ok() bool
+	blockOnTarget() bool
+	usableEntropy() int
+	entropyPerBit() float64
+	seen() uint64 // bits
+}
+
+func newMonitor(k Kind) (monitor, *sp80090b.Health) {
+	if k == KindTrueRNG {
+		return new(trueHealth), sp80090b.NewHealth(trueClaim)
+	}
+	return newHealth(), sp80090b.NewHealth(sp80090b.DefaultClaim)
+}
+
+// Opener opens the entropy source. The serial is empty unless the administrator
 // chose a specific key.
-type Opener func(serial string) (Device, error)
+type Opener func(want Key) (Device, error)
 
 // State describes the source as a whole.
 type State string
@@ -40,6 +63,7 @@ const (
 // Status is a snapshot for the web pages.
 type Status struct {
 	State         State   `json:"state"`
+	Kind          Kind    `json:"kind"` // empty until a key was opened
 	Serial        string  `json:"serial"`
 	Error         string  `json:"error"`
 	EntropyPerBit float64 `json:"entropyPerBit"`
@@ -50,13 +74,14 @@ type Status struct {
 }
 
 // ErrUnavailable means that no healthy hardware entropy is available.
-var ErrUnavailable = errors.New("trng: no healthy Infinite Noise key")
+var ErrUnavailable = errors.New("trng: no healthy hardware key")
 
 const (
 	poolTarget = 4096 // whitened bytes kept ready
-	// Measured bits absorbed for each 256-bit output. That is about 1190 raw bits,
-	// so even at sp80090b.DefaultClaim per raw bit the input holds more than the
-	// 256+64 bits SP 800-90C asks for.
+	// Bits of entropy absorbed for each 256-bit output. For an Infinite Noise key
+	// that is about 1190 raw bits, so even at sp80090b.DefaultClaim per raw bit the
+	// input holds more than the 256+64 bits SP 800-90C asks for. For a TrueRNG it
+	// is 2048 output bits.
 	seedEntropy    = 1024
 	idleInterval   = 250 * time.Millisecond
 	retryDelay     = 3 * time.Second
@@ -79,7 +104,7 @@ type Manager struct {
 	onChange  func()
 
 	mu      sync.Mutex
-	serial  string
+	want    Key
 	reopen  bool
 	status  Status
 	pool    []byte
@@ -90,11 +115,11 @@ type Manager struct {
 
 // NewManager returns a manager. onChange is called, without locks held, whenever
 // the state changes.
-func NewManager(open Opener, serial string, simulated bool, onChange func()) *Manager {
+func NewManager(open Opener, want Key, simulated bool, onChange func()) *Manager {
 	m := &Manager{
-		open: open, serial: serial, simulated: simulated, onChange: onChange,
+		open: open, want: want, simulated: simulated, onChange: onChange,
 		wake:   make(chan struct{}, 1),
-		status: Status{State: StateMissing, Simulated: simulated, ExpectedBits: expectedEntropy},
+		status: Status{State: StateMissing, Simulated: simulated},
 	}
 	m.filled = sync.NewCond(&m.mu)
 	return m
@@ -107,11 +132,11 @@ func (m *Manager) Status() Status {
 	return m.status
 }
 
-// SetSerial selects a specific key and reopens the device.
-func (m *Manager) SetSerial(serial string) {
+// Select chooses which key to use and reopens the device.
+func (m *Manager) Select(want Key) {
 	m.mu.Lock()
-	if m.serial != serial {
-		m.serial, m.reopen = serial, true
+	if m.want != want {
+		m.want, m.reopen = want, true
 	}
 	m.mu.Unlock()
 	m.kick()
@@ -154,35 +179,35 @@ func (m *Manager) Read(p []byte) (int, error) {
 }
 
 // Capture collects n consecutive raw bits, one per byte, without whitening or
-// filtering. It returns them with the serial of the key they came from.
-func (m *Manager) Capture(ctx context.Context, n int, tick func(have, want int)) ([]byte, string, error) {
+// filtering. It returns them with the key they came from.
+func (m *Manager) Capture(ctx context.Context, n int, tick func(have, want int)) ([]byte, Key, error) {
 	c := &capture{want: n, bits: make([]byte, 0, n+BlockBits), done: make(chan error, 1), tick: tick}
 	m.mu.Lock()
 	if m.status.State != StateHealthy {
 		m.mu.Unlock()
-		return nil, "", ErrUnavailable
+		return nil, Key{}, ErrUnavailable
 	}
 	if m.capture != nil {
 		m.mu.Unlock()
-		return nil, "", errors.New("trng: a capture is already running")
+		return nil, Key{}, errors.New("trng: a capture is already running")
 	}
 	m.capture = c
-	serial := m.status.Serial
+	key := Key{m.status.Kind, m.status.Serial}
 	m.mu.Unlock()
 	m.kick()
 	select {
 	case err := <-c.done:
 		if err != nil {
-			return nil, "", err
+			return nil, Key{}, err
 		}
-		return c.bits[:n], serial, nil
+		return c.bits[:n], key, nil
 	case <-ctx.Done():
 		m.mu.Lock()
 		if m.capture == c {
 			m.capture = nil
 		}
 		m.mu.Unlock()
-		return nil, "", ctx.Err()
+		return nil, Key{}, ctx.Err()
 	}
 }
 
@@ -190,10 +215,10 @@ func (m *Manager) Capture(ctx context.Context, n int, tick func(have, want int))
 func (m *Manager) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		m.mu.Lock()
-		serial := m.serial
+		want := m.want
 		m.reopen = false
 		m.mu.Unlock()
-		dev, err := m.open(serial)
+		dev, err := m.open(want)
 		if err == nil {
 			err = m.session(ctx, dev)
 			dev.Close()
@@ -242,7 +267,7 @@ func (m *Manager) lose(state State, err error) {
 	}
 }
 
-func (m *Manager) setState(state State, h *health) {
+func (m *Manager) setState(state State, h monitor) {
 	m.mu.Lock()
 	changed := m.status.State != state
 	m.status.State = state
@@ -250,7 +275,7 @@ func (m *Manager) setState(state State, h *health) {
 		m.status.Error = ""
 	}
 	m.status.EntropyPerBit = h.entropyPerBit()
-	m.status.TotalBits = h.total
+	m.status.TotalBits = h.seen()
 	m.mu.Unlock()
 	if changed {
 		m.onChange()
@@ -258,10 +283,15 @@ func (m *Manager) setState(state State, h *health) {
 }
 
 func (m *Manager) session(ctx context.Context, dev Device) error {
-	h := newHealth()
-	nist := sp80090b.NewHealth(sp80090b.DefaultClaim)
+	key := dev.Key()
+	h, nist := newMonitor(key.Kind)
+	wasOK, offTarget := false, 0 // consecutive blocks off target after the first success
 	m.mu.Lock()
-	m.status.Serial = dev.Serial()
+	m.status.Kind, m.status.Serial = key.Kind, key.Serial
+	m.status.ExpectedBits = expectedEntropy
+	if key.Kind == KindTrueRNG {
+		m.status.ExpectedBits = trueExpected
+	}
 	m.mu.Unlock()
 
 	var in [BlockBits]byte
@@ -284,8 +314,8 @@ func (m *Manager) session(ctx context.Context, dev Device) error {
 		if fault != nil {
 			// Drop everything and make the key prove itself again from zero.
 			m.lose(StateUnhealthy, fault)
-			h = newHealth()
-			nist = sp80090b.NewHealth(sp80090b.DefaultClaim)
+			h, nist = newMonitor(key.Kind)
+			wasOK, offTarget = false, 0
 			sponge.Reset()
 			absorbed, failed = 0, true
 			continue
@@ -294,14 +324,14 @@ func (m *Manager) session(ctx context.Context, dev Device) error {
 		ok := h.ok()
 		switch {
 		case ok:
-			h.wasOK, h.offTarget, failed = true, 0, false
+			wasOK, offTarget, failed = true, 0, false
 			m.setState(StateHealthy, h)
-		case h.wasOK && h.offTarget < offTargetLimit:
-			h.offTarget++ // tolerate a brief dip, without using its bits
-		case h.wasOK || h.total > warmupLimit:
+		case wasOK && offTarget < offTargetLimit:
+			offTarget++ // tolerate a brief dip, without using its bits
+		case wasOK || h.seen() > warmupLimit:
 			m.lose(StateUnhealthy, errOffTarget)
-			h = newHealth()
-			failed = true
+			h, nist = newMonitor(key.Kind)
+			wasOK, offTarget, failed = false, 0, true
 			continue
 		case !failed:
 			m.setState(StateWarming, h)
@@ -349,7 +379,12 @@ func (m *Manager) session(ctx context.Context, dev Device) error {
 		}
 		if idle {
 			m.sleep(ctx, idleInterval)
-			// The analogue stage drifts while idle: discard the first block.
+			if f, ok := dev.(flusher); ok {
+				if err := f.Flush(); err != nil {
+					return err
+				}
+			}
+			// An analogue stage drifts while idle: discard the first block.
 			if err := dev.Exchange(&in); err != nil {
 				return err
 			}

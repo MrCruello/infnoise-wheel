@@ -36,8 +36,6 @@ type health struct {
 	entropy    int
 	prob       float64
 	blockLevel int
-	wasOK      bool
-	offTarget  int // consecutive blocks with ok() false after the first success
 }
 
 func newHealth() *health { return &health{prob: 1, last: 2} }
@@ -107,6 +105,8 @@ func (h *health) entropyPerBit() float64 {
 	}
 	return float64(h.entropy) / float64(h.sampled)
 }
+
+func (h *health) seen() uint64 { return h.total }
 
 func (h *health) ok() bool {
 	e := h.entropyPerBit()

@@ -1,4 +1,4 @@
-import { dateTime, el, number, plural, setDefault, start, t, winnerItem } from "./i18n.js";
+import { dateTime, el, keyName, nistTexts, number, plural, setDefault, setText, start, t, winnerItem } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("wheel");
@@ -163,7 +163,7 @@ function render() {
   }
   $("no-winners").hidden = state.winners.length > 0;
   $("winners").replaceChildren(...state.winners.map(winnerItem));
-  $("source").textContent = t("next_" + state.source);
+  $("source").textContent = state.source && t("next_" + state.source, { key: keyName(state.keyType) });
   renderNist(state.nist);
 }
 
@@ -173,12 +173,14 @@ function renderNist(nist) {
   if (!nist) return;
   box.className = nist.verdict;
   $("verdict").textContent = t("v_" + nist.verdict);
+  const words = nistTexts(nist, state.keyType);
+  setText($("nist-note"), words.note);
   const rows = [];
   if (nist.result) {
     rows.push(
-      ["measured", t("perBit", { n: number(nist.result.minEntropy, 3) })],
-      ["required", t("perBit", { n: number(nist.threshold, 3) })],
-      ["samples", number(nist.result.samples)],
+      ["measured", t(words.perBit, { n: number(nist.result.minEntropy, 3) })],
+      ["required", t(words.perBit, { n: number(nist.threshold, 3) })],
+      [words.samples, number(nist.result.samples)],
       ["tested", dateTime(nist.result.time)],
     );
   }

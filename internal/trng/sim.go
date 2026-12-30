@@ -16,10 +16,8 @@ type simulated struct {
 }
 
 // OpenSimulated is an Opener for the software model.
-func OpenSimulated(string) (Device, error) {
-	var seed [32]byte
-	crand.Read(seed[:])
-	d := &simulated{rng: rand.New(rand.NewChaCha8(seed))}
+func OpenSimulated(Key) (Device, error) {
+	d := &simulated{rng: rand.New(newStream())}
 	d.a = d.rng.Float64()
 	return d, nil
 }
@@ -45,5 +43,28 @@ func (d *simulated) Exchange(in *[BlockBits]byte) error {
 	return nil
 }
 
-func (d *simulated) Serial() string { return "SIMULATED" }
-func (d *simulated) Close() error   { return nil }
+func (d *simulated) Key() Key     { return Key{KindInfnoise, "SIMULATED"} }
+func (d *simulated) Close() error { return nil }
+
+func newStream() *rand.ChaCha8 {
+	var seed [32]byte
+	crand.Read(seed[:])
+	return rand.NewChaCha8(seed)
+}
+
+// simulatedTrue models a TrueRNG, whose output is already whitened.
+type simulatedTrue struct{ stream *rand.ChaCha8 }
+
+// OpenSimulatedTrueRNG is an Opener for the software model of a TrueRNG.
+func OpenSimulatedTrueRNG(Key) (Device, error) { return simulatedTrue{newStream()}, nil }
+
+func (d simulatedTrue) Exchange(in *[BlockBits]byte) error {
+	time.Sleep(time.Millisecond) // about as fast as the USB key
+	var block [BlockBits / 8]byte
+	d.stream.Read(block[:])
+	unpack(&block, in)
+	return nil
+}
+
+func (d simulatedTrue) Key() Key     { return Key{KindTrueRNG, "SIMULATED"} }
+func (d simulatedTrue) Close() error { return nil }

@@ -61,10 +61,10 @@ func ft(p *windows.LazyProc, args ...uintptr) error {
 	return nil
 }
 
-// OpenUSB opens the Infinite Noise key. The same FTDI chip is used in many other
+// openInfnoise opens the Infinite Noise key. The same FTDI chip is used in many other
 // products, so without an explicit serial it only touches devices that call
 // themselves "Infinite Noise".
-func OpenUSB(want string) (Device, error) {
+func openInfnoise(want string) (Device, error) {
 	for _, p := range ftProcs {
 		if p.Find() != nil {
 			return nil, errNoDriver
@@ -151,5 +151,5 @@ func (d *d2xx) Exchange(in *[BlockBits]byte) error {
 	return nil
 }
 
-func (d *d2xx) Serial() string { return d.serial }
-func (d *d2xx) Close() error   { return ft(ftClose, d.handle) }
+func (d *d2xx) Key() Key     { return Key{KindInfnoise, d.serial} }
+func (d *d2xx) Close() error { return ft(ftClose, d.handle) }

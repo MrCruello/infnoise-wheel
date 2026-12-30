@@ -29,8 +29,8 @@ const (
 type Source interface {
 	io.Reader
 	Status() trng.Status
-	Capture(ctx context.Context, n int, tick func(have, want int)) ([]byte, string, error)
-	SetSerial(string)
+	Capture(ctx context.Context, n int, tick func(have, want int)) ([]byte, trng.Key, error)
+	Select(trng.Key)
 }
 
 // Spin tells every screen how to animate a draw whose result is already known.
@@ -146,7 +146,7 @@ func (a *App) SetSettings(s Settings) error {
 		return err
 	}
 	if a.src != nil {
-		a.src.SetSerial(s.KeySerial)
+		a.src.Select(s.Key())
 	}
 	return nil
 }
@@ -247,18 +247,20 @@ func (a *App) Draw() error {
 	if a.spinningLocked() {
 		return ErrSpinning
 	}
-	if id := a.data.PendingRemoval; id != "" && a.data.Settings.AutoRemove {
-		err := a.updateLocked(func(d *data) error {
-			d.Participants = slices.DeleteFunc(d.Participants, func(e Entry) bool { return e.ID == id })
-			d.PendingRemoval = ""
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-	}
 	entries := slices.Clone(a.data.Participants)
+	if id := a.data.PendingRemoval; id != "" && a.data.Settings.AutoRemove {
+		entries = slices.DeleteFunc(entries, func(e Entry) bool { return e.ID == id })
+	}
 	if len(entries) == 0 {
+		if len(a.data.Participants) > 0 { // the last name leaves the wheel
+			err := a.updateLocked(func(d *data) error {
+				d.Participants, d.PendingRemoval = nil, ""
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
 		return ErrNoNames
 	}
 
@@ -268,6 +270,10 @@ func (a *App) Draw() error {
 	}
 	winner, err := uniform(a.src, len(entries))
 	if err != nil {
+		if a.data.Settings.RequireKey {
+			log.Printf("hardware generator unavailable (%v): draw refused", err)
+			return ErrNoTRNG // nothing was changed
+		}
 		log.Printf("hardware generator unavailable (%v): drawing with the operating system generator", err)
 		source = SourceFallback
 		if winner, err = uniform(crand.Reader, len(entries)); err != nil {
@@ -283,6 +289,7 @@ func (a *App) Draw() error {
 	now := a.now()
 	duration := time.Duration(a.data.Settings.SpinSeconds) * time.Second
 	err = a.updateLocked(func(d *data) error {
+		d.Participants = slices.Clone(entries)
 		d.Round++
 		d.PendingRemoval = entries[winner].ID
 		d.Winners = slices.Insert(d.Winners, 0, Winner{Round: d.Round, Name: entries[winner].Name, Time: now.UTC(), Source: source})
@@ -337,7 +344,7 @@ func (a *App) runNIST(ctx context.Context, simulated bool) {
 			}
 		}()
 		last := -1
-		bits, serial, err := a.src.Capture(ctx, sp80090b.MinSamples, func(have, want int) {
+		bits, key, err := a.src.Capture(ctx, sp80090b.MinSamples, func(have, want int) {
 			if p := have * 100 / want; p != last {
 				select {
 				case percent <- p:
@@ -355,7 +362,7 @@ func (a *App) runNIST(ctx context.Context, simulated bool) {
 			return nil, err
 		}
 		return &NISTResult{
-			Time: a.now().UTC(), Serial: serial, Simulated: simulated,
+			Time: a.now().UTC(), Kind: key.Kind, Serial: key.Serial, Simulated: simulated,
 			Samples: len(bits), MinEntropy: lowest, Estimates: estimates,
 		}, nil
 	}()
@@ -406,7 +413,7 @@ func (a *App) nistViewLocked(status trng.Status) NISTView {
 		v.Verdict = VerdictUntested
 	case status.State != trng.StateHealthy:
 		v.Verdict = VerdictInactive
-	case r.Serial != status.Serial || a.now().Sub(r.Time) > nistMaxAge:
+	case r.Kind != status.Kind || r.Serial != status.Serial || a.now().Sub(r.Time) > nistMaxAge:
 		v.Verdict = VerdictOutdated
 	case r.MinEntropy >= v.Threshold:
 		v.Verdict = VerdictPassed
@@ -426,6 +433,7 @@ type PublicView struct {
 	Source   string     `json:"source"` // what the next draw would use
 	NIST     *NISTView  `json:"nist"`
 	Key      trng.State `json:"key"`
+	KeyType  trng.Kind  `json:"keyType"`
 }
 
 // AdminView adds what only the administrator sees.
@@ -448,14 +456,16 @@ type RunView struct {
 func (a *App) publicLocked(status trng.Status) PublicView {
 	d := &a.data
 	v := PublicView{
-		Title: d.Settings.Title, Language: d.Settings.Language, Key: status.State,
+		Title: d.Settings.Title, Language: d.Settings.Language, Key: status.State, KeyType: status.Kind,
 		Entries: append([]Entry{}, d.Participants...), Winners: append([]Winner{}, d.Winners...),
 	}
 	switch {
-	case status.Simulated:
+	case status.State == trng.StateHealthy && status.Simulated:
 		v.Source = SourceSimulated
 	case status.State == trng.StateHealthy:
 		v.Source = SourceTRNG
+	case d.Settings.RequireKey:
+		v.Source = SourceNone
 	default:
 		v.Source = SourceFallback
 	}
@@ -468,13 +478,37 @@ func (a *App) publicLocked(status trng.Status) PublicView {
 	return v
 }
 
+// hideFallback removes every trace of the computer's generator. Such draws are
+// left without a source: they are never presented as hardware draws.
+func (v *PublicView) hideFallback() {
+	hide := func(source *string) {
+		if *source == SourceFallback {
+			*source = ""
+		}
+	}
+	hide(&v.Source)
+	for i := range v.Winners {
+		hide(&v.Winners[i].Source)
+	}
+	if v.Spin != nil {
+		hide(&v.Spin.Source)
+	}
+	if v.Key != trng.StateHealthy {
+		v.Key, v.KeyType = "", ""
+	}
+}
+
 // Public returns the public view.
 func (a *App) Public() PublicView {
 	status := a.src.Status()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := a.publicLocked(status)
-	if a.data.Settings.ShowNIST {
+	hide := a.data.Settings.HideFallback
+	if hide {
+		v.hideFallback()
+	}
+	if a.data.Settings.ShowNIST && (!hide || status.State == trng.StateHealthy) {
 		n := a.nistViewLocked(status)
 		v.NIST = &n
 	}

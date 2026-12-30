@@ -1,4 +1,4 @@
-// Command wheel serves a wheel of fortune drawn by an Infinite Noise TRNG.
+// Command wheel serves a wheel of fortune drawn by an Infinite Noise or TrueRNG hardware key.
 package main
 
 import (
@@ -20,7 +20,7 @@ import (
 
 var version = "dev" // set by the release build
 
-const usage = `Wheel of fortune drawn by an Infinite Noise TRNG.
+const usage = `Wheel of fortune drawn by an Infinite Noise or TrueRNG hardware key.
 
 Usage: wheel [command] [options]
 
@@ -36,10 +36,10 @@ Options:
 `
 
 type options struct {
-	dir                   string
-	publicPort, adminPort int
-	publicAddr, adminAddr string
-	simulate              bool
+	dir                    string
+	publicPort, adminPort  int
+	publicAddr, adminAddr  string
+	simulate, simulateTrue bool
 }
 
 func main() {
@@ -57,7 +57,8 @@ func main() {
 	flags.IntVar(&o.adminPort, "admin-port", 0, "port of the administration page (saved; first run: 8081)")
 	flags.StringVar(&o.publicAddr, "public-addr", "", "address the public port listens on (saved; first run: 127.0.0.1)")
 	flags.StringVar(&o.adminAddr, "admin-addr", "", "address the administration port listens on (saved; first run: 127.0.0.1)")
-	flags.BoolVar(&o.simulate, "simulate", false, "development only: use a software model instead of the USB key")
+	flags.BoolVar(&o.simulate, "simulate", false, "development only: use a software model of an Infinite Noise key")
+	flags.BoolVar(&o.simulateTrue, "simulate-truerng", false, "development only: use a software model of a TrueRNG key")
 	flags.Parse(args)
 	if flags.NArg() > 0 {
 		flags.Usage()
@@ -167,16 +168,20 @@ func run(ctx context.Context, o options, ready func(app.Settings, string)) error
 		return err
 	}
 	open := trng.OpenUSB
-	if o.simulate {
+	simulated := o.simulate || o.simulateTrue
+	if simulated {
 		log.Print("SIMULATED generator: draws are not backed by hardware")
 		open = trng.OpenSimulated
+		if o.simulateTrue {
+			open = trng.OpenSimulatedTrueRNG
+		}
 	}
 	var key *trng.Manager
 	last := trng.State("")
-	key = trng.NewManager(open, a.Settings().KeySerial, o.simulate, func() {
+	key = trng.NewManager(open, a.Settings().Key(), simulated, func() {
 		if s := key.Status(); s.State != last {
 			last = s.State
-			log.Printf("Infinite Noise key: %s %s", s.State, s.Error)
+			log.Printf("hardware key: %s %s %s", s.State, s.Kind, s.Error)
 		}
 		a.Notify()
 	})

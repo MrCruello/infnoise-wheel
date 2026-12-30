@@ -29,15 +29,15 @@ func (f faulty) Exchange(in *[BlockBits]byte) error {
 	return nil
 }
 
-func start(t *testing.T) (m *Manager, unplugged, stuck *atomic.Bool) {
+func start(t *testing.T, open Opener) (m *Manager, unplugged, stuck *atomic.Bool) {
 	unplugged, stuck = new(atomic.Bool), new(atomic.Bool)
-	m = NewManager(func(s string) (Device, error) {
+	m = NewManager(func(k Key) (Device, error) {
 		if unplugged.Load() {
 			return nil, errors.New("no key")
 		}
-		d, err := OpenSimulated(s)
+		d, err := open(k)
 		return faulty{d, unplugged, stuck}, err
-	}, "", true, func() {})
+	}, Key{}, true, func() {})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { m.Run(ctx); close(done) }()
@@ -56,7 +56,13 @@ func waitFor(t *testing.T, m *Manager, want State) {
 }
 
 func TestFaultsStopOutputAndRecover(t *testing.T) {
-	m, unplugged, stuck := start(t)
+	for name, open := range map[string]Opener{"infnoise": OpenSimulated, "truerng": OpenSimulatedTrueRNG} {
+		t.Run(name, func(t *testing.T) { t.Parallel(); testFaults(t, open) })
+	}
+}
+
+func testFaults(t *testing.T, open Opener) {
+	m, unplugged, stuck := start(t, open)
 	buf := make([]byte, 64)
 	if _, err := m.Read(buf); err != ErrUnavailable {
 		t.Fatalf("bytes were served before the key proved healthy: %v", err)
@@ -88,11 +94,11 @@ func TestFaultsStopOutputAndRecover(t *testing.T) {
 }
 
 func TestCaptureAndAssess(t *testing.T) {
-	m, _, _ := start(t)
+	m, _, _ := start(t, OpenSimulated)
 	waitFor(t, m, StateHealthy)
-	bits, serial, err := m.Capture(context.Background(), sp80090b.MinSamples, nil)
-	if err != nil || serial != "SIMULATED" {
-		t.Fatal(serial, err)
+	bits, key, err := m.Capture(context.Background(), sp80090b.MinSamples, nil)
+	if err != nil || key != (Key{KindInfnoise, "SIMULATED"}) {
+		t.Fatal(key, err)
 	}
 	all, lowest, err := sp80090b.Assess(context.Background(), bits, nil)
 	if err != nil {
@@ -105,7 +111,7 @@ func TestCaptureAndAssess(t *testing.T) {
 }
 
 func TestCaptureFailsWhenUnplugged(t *testing.T) {
-	m, unplugged, _ := start(t)
+	m, unplugged, _ := start(t, OpenSimulated)
 	waitFor(t, m, StateHealthy)
 	time.AfterFunc(20*time.Millisecond, func() { unplugged.Store(true) })
 	if _, _, err := m.Capture(context.Background(), 1<<30, nil); err == nil {

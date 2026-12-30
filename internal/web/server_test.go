@@ -23,9 +23,9 @@ type noKey struct{}
 
 func (noKey) Read([]byte) (int, error) { return 0, trng.ErrUnavailable }
 func (noKey) Status() trng.Status      { return trng.Status{State: trng.StateMissing} }
-func (noKey) SetSerial(string)         {}
-func (noKey) Capture(context.Context, int, func(int, int)) ([]byte, string, error) {
-	return nil, "", trng.ErrUnavailable
+func (noKey) Select(trng.Key)          {}
+func (noKey) Capture(context.Context, int, func(int, int)) ([]byte, trng.Key, error) {
+	return nil, trng.Key{}, trng.ErrUnavailable
 }
 
 type env struct {

@@ -1,4 +1,4 @@
-import { dateTime, el, number, plural, setDefault, start, t, winnerItem } from "./i18n.js";
+import { dateTime, el, keyName, nistTexts, number, plural, setDefault, setText, start, t, winnerItem } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const settingsForm = $("settings");
@@ -133,8 +133,8 @@ function render() {
 
   if (!namesDirty) $("names").value = state.entries.map((e) => e.name).join("\n");
   renderCount();
-  $("spin").disabled = !!state.spin || namesDirty || state.entries.length === 0;
-  $("spin-help").textContent = namesDirty ? t("saveFirst") : state.spin ? t("spinning") : t("next_" + state.source);
+  $("spin").disabled = !!state.spin || state.source === "none" || namesDirty || state.entries.length === 0;
+  $("spin-help").textContent = namesDirty ? t("saveFirst") : state.spin ? t("spinning") : nextDraw();
   $("auto-remove").checked = settings.autoRemove;
   const leaving = state.entries.find((e) => e.id === state.pendingRemoval);
   $("auto-remove-help").textContent = leaving ? t("pending", { name: leaving.name }) : t("autoRemoveHelp");
@@ -147,18 +147,20 @@ function render() {
   $("key-error").textContent = status.error;
   const rows = [];
   if (status.state !== "missing") {
-    rows.push(["serial", status.serial], ["entropy", `${t("perBit", { n: number(status.entropyPerBit, 3) })} (${t("expected", { n: number(status.expectedPerBit, 3) })})`]);
+    rows.push(["keyType", keyName(status.kind)], ["serial", status.serial], ["entropy", `${t(status.kind === "truerng" ? "perBitOut" : "perBit", { n: number(status.entropyPerBit, 3) })} (${t("expected", { n: number(status.expectedPerBit, 3) })})`]);
   }
   if (status.failures) rows.push(["failures", number(status.failures)]);
   details($("key-details"), rows);
 
   $("verdict").textContent = t("v_" + nist.verdict);
   $("verdict").className = "state " + ({ passed: "good", failed: "bad" }[nist.verdict] ?? "wait");
+  const words = nistTexts(nist, status.kind);
+  setText($("nist-note"), words.note);
   details($("nist-details"), nist.result ? [
-    ["measured", t("perBit", { n: number(nist.result.minEntropy, 3) })],
-    ["required", t("perBit", { n: number(nist.threshold, 3) })],
-    ["samples", number(nist.result.samples)],
-    ["serial", nist.result.serial],
+    ["measured", t(words.perBit, { n: number(nist.result.minEntropy, 3) })],
+    ["required", t(words.perBit, { n: number(nist.threshold, 3) })],
+    [words.samples, number(nist.result.samples)],
+    ["key", `${keyName(nist.result.kind)}, ${nist.result.serial}`],
     ["tested", dateTime(nist.result.time)],
   ] : []);
   $("estimates").hidden = !nist.result;
@@ -171,6 +173,8 @@ function render() {
   $("nist-progress").textContent = nistRun ? t("nistRunning_" + nistRun.stage, { n: nistRun.done, total: nistRun.total }) : "";
   if (state.nistError) say($("nist-message"), t("nistFailed", { error: state.nistError }));
   $("show-nist").checked = settings.showNist;
+  $("require-key").checked = settings.requireKey;
+  $("hide-fallback").checked = settings.hideFallback;
 
   if (!settingsDirty) {
     for (const input of settingsForm.elements) {
@@ -179,6 +183,11 @@ function render() {
       input.value = Array.isArray(value) ? value.join("\n") : value;
     }
   }
+}
+
+function nextDraw() {
+  const text = t("next_" + state.source, { key: keyName(state.keyType) });
+  return state.source === "fallback" && state.settings.hideFallback ? `${text} ${t("hidden")}` : text;
 }
 
 /* Draw */
@@ -193,6 +202,8 @@ function toggle(id, field, message) {
 }
 toggle("auto-remove", "autoRemove", "draw-message");
 toggle("show-nist", "showNist", "nist-message");
+toggle("require-key", "requireKey", "fallback-message");
+toggle("hide-fallback", "hideFallback", "fallback-message");
 
 $("clear").addEventListener("click", () => {
   $("confirm").returnValue = "";

@@ -40,6 +40,15 @@ try {
     WaitFor 'a draw without a key finishes' { (Invoke-RestMethod "$public/api/state").winners.Count -eq 1 }
     Check ((Invoke-RestMethod "$public/api/state").winners[0].source -eq 'fallback') 'it is marked as not drawn by the TRNG'
 
+    & $post settings @{ hideFallback = $true } | Out-Null
+    $state = Invoke-RestMethod "$public/api/state"
+    Check ($state.winners[0].source -eq '' -and $state.source -eq '' -and $null -eq $state.nist) 'the public page can stay silent about computer draws'
+    Check ((Invoke-RestMethod "$admin/api/state" -WebSession $s).winners[0].source -eq 'fallback') 'the administrator still sees the real source'
+    & $post settings @{ hideFallback = $false; requireKey = $true } | Out-Null
+    $refused = try { & $post spin @{} | Out-Null; $false } catch { $_.ErrorDetails.Message -match 'no_trng' }
+    Check $refused 'draws without a key can be refused'
+    Check ((Invoke-RestMethod "$public/api/state").winners.Count -eq 1) 'a refused draw adds no winner'
+
     if ($FakeKey) {
         & $Exe stop
         Copy-Item $FakeKey "$env:SystemRoot\System32\ftd2xx.dll"
