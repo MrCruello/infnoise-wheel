@@ -62,7 +62,8 @@ func TestFaultsStopOutputAndRecover(t *testing.T) {
 		t.Fatalf("bytes were served before the key proved healthy: %v", err)
 	}
 	waitFor(t, m, StateHealthy)
-	if _, err := m.Read(make([]byte, 20000)); err != nil {
+	// More than the pool holds, so the read has to wait for fresh bits.
+	if _, err := m.Read(make([]byte, poolTarget+1000)); err != nil {
 		t.Fatalf("healthy key: %v", err)
 	}
 
