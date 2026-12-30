@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Administration</title>
+<link rel="icon" href="static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="static/admin.css">
+<script type="module" src="static/admin.js"></script>
+</head>
+<body>
+<header>
+  <h1 data-t="admin"></h1>
+  <select class="language" data-t-label="language">
+    <option value="en" lang="en">English</option>
+    <option value="fr" lang="fr">Français</option>
+    <option value="es" lang="es">Español</option>
+  </select>
+  <button type="button" id="sign-out" data-t="signOut" hidden></button>
+</header>
+
+<main id="gate" hidden>
+  <form id="gate-form">
+    <h2 id="gate-title"></h2>
+    <p id="gate-help" data-t="setupHelp"></p>
+    <label id="gate-code"><span data-t="setupCode"></span><input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <label><span data-t="password"></span><input name="password" type="password" required maxlength="200" aria-describedby="gate-hint"></label>
+    <small id="gate-hint" data-t="passwordHelp"></small>
+    <button class="primary" id="gate-submit"></button>
+    <p class="message" role="alert"></p>
+  </form>
+</main>
+
+<main id="panel" hidden>
+<div class="column">
+  <section class="draw">
+    <h2 data-t="draw"></h2>
+    <button type="button" class="primary spin" id="spin" data-t="spin"></button>
+    <p id="spin-help"></p>
+    <p class="message" id="draw-message" role="alert"></p>
+    <label class="check"><input type="checkbox" id="auto-remove"><span data-t="autoRemove"></span></label>
+    <small id="auto-remove-help"></small>
+    <h3 data-t="winners"></h3>
+    <p id="no-winners" data-t="noWinners"></p>
+    <ol id="winners"></ol>
+    <div class="row">
+      <a class="button" href="api/winners.csv" download data-t="export"></a>
+      <button type="button" id="clear" data-t="clear"></button>
+    </div>
+  </section>
+
+  <section class="generator">
+    <h2 data-t="generator"></h2>
+    <p class="state" id="key"></p>
+    <p id="key-error"></p>
+    <dl id="key-details"></dl>
+    <h3 data-t="nist"></h3>
+    <p class="state" id="verdict"></p>
+    <dl id="nist-details"></dl>
+    <div class="row"><button type="button" id="run-nist" data-t="runNist"></button><span id="nist-progress" role="status"></span></div>
+    <p class="message" id="nist-message" role="alert"></p>
+    <label class="check"><input type="checkbox" id="show-nist"><span data-t="showNist"></span></label>
+    <details id="estimates" hidden>
+      <summary data-t="estimators"></summary>
+      <table><thead><tr><th data-t="estimator"></th><th data-t="result"></th></tr></thead><tbody id="estimate-rows"></tbody></table>
+    </details>
+    <p><small data-t="nistNote"></small></p>
+  </section>
+</div>
+<div class="column">
+  <section class="names">
+    <h2 data-t="names"></h2>
+    <small id="names-help" data-t="namesHelp"></small>
+    <textarea id="names" rows="16" spellcheck="false" aria-describedby="names-help" data-t-label="names"></textarea>
+    <p class="count" id="count"></p>
+    <div class="row">
+      <button type="button" class="primary" id="save-names" data-t="saveNames"></button>
+      <button type="button" id="undo-names" data-t="undo"></button>
+      <button type="button" id="import" data-t="import"></button>
+      <input type="file" id="file" accept=".txt,.csv,text/plain,text/csv" hidden>
+    </div>
+    <p class="message" id="names-message" role="alert"></p>
+  </section>
+
+  <section class="settings">
+    <h2 data-t="settings"></h2>
+    <form id="settings" novalidate>
+      <fieldset>
+        <legend data-t="display"></legend>
+        <label class="wide"><span data-t="title"></span><input name="title" maxlength="120"></label>
+        <label><span data-t="defaultLanguage"></span>
+          <select name="language"><option value="auto" data-t="auto"></option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
+        <label><span data-t="seconds"></span><input name="spinSeconds" type="number" min="2" max="60"></label>
+      </fieldset>
+      <fieldset>
+        <legend data-t="network"></legend>
+        <label><span data-t="publicPort"></span><input name="publicPort" type="number" min="1" max="65535"></label>
+        <label><span data-t="adminPort"></span><input name="adminPort" type="number" min="1" max="65535"></label>
+        <label><span data-t="publicAddr"></span><input name="publicAddr" spellcheck="false"></label>
+        <label><span data-t="adminAddr"></span><input name="adminAddr" spellcheck="false"></label>
+        <small data-t="addrHelp"></small>
+        <label><span data-t="publicBase"></span><input name="publicBase" spellcheck="false" placeholder="/"></label>
+        <label><span data-t="adminBase"></span><input name="adminBase" spellcheck="false" placeholder="/"></label>
+        <small data-t="baseHelp"></small>
+        <label class="wide"><span data-t="proxies"></span><textarea name="trustedProxies" rows="3" spellcheck="false"></textarea></label>
+        <small data-t="proxiesHelp"></small>
+      </fieldset>
+      <fieldset>
+        <legend data-t="generator"></legend>
+        <label><span data-t="keySerial"></span><input name="keySerial" maxlength="15" spellcheck="false"></label>
+        <label><span data-t="threshold"></span><input name="threshold" type="number" min="0.05" max="1" step="0.01"></label>
+        <small data-t="keySerialHelp"></small>
+        <small data-t="thresholdHelp"></small>
+      </fieldset>
+      <button class="primary" data-t="save"></button>
+      <p class="message" role="alert"></p>
+    </form>
+    <form id="password">
+      <fieldset>
+        <legend data-t="changePassword"></legend>
+        <label><span data-t="current"></span><input name="current" type="password" autocomplete="current-password" required></label>
+        <label><span data-t="newPassword"></span><input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required></label>
+        <small data-t="passwordHelp"></small>
+      </fieldset>
+      <button data-t="change"></button>
+      <p class="message" role="alert"></p>
+    </form>
+  </section>
+</div>
+</main>
+
+<dialog id="confirm">
+  <p data-t="clearSure"></p>
+  <form method="dialog" class="row">
+    <button value="yes" class="danger" data-t="clear"></button>
+    <button value="no" data-t="cancel"></button>
+  </form>
+</dialog>
+<p class="offline" id="offline" role="status" hidden data-t="offline"></p>
+</body>
+</html>

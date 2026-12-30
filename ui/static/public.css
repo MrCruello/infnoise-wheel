@@ -1,0 +1,78 @@
+@font-face {
+  font-family: "Alfa Slab One";
+  src: url("display.woff2") format("woff2");
+  font-display: swap;
+}
+:root {
+  --ground: #14363a;
+  --deep: #0d2629;
+  --cream: #fff2d5;
+  --marigold: #f6b62f;
+  --vermilion: #e5472d;
+  --sky: #86cdc8;
+  --soft: #b9d3cf;
+  --display: "Alfa Slab One", Rockwell, Georgia, serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--cream);
+  font: 1.0625rem/1.5 "Segoe UI", system-ui, sans-serif;
+}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:focus-visible { outline: 3px solid var(--marigold); outline-offset: 3px; }
+
+header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.25rem clamp(1rem, 4vw, 3rem) 0; }
+h1 { margin: 0; font: 400 clamp(1.5rem, 3.4vw, 3rem)/1.1 var(--display); overflow-wrap: anywhere; text-wrap: balance; }
+select { flex: none; font: inherit; font-size: 1rem; color: var(--cream); background: var(--deep); border: 1px solid #4b6f70; border-radius: 6px; padding: 0.4rem 0.5rem; }
+
+main { flex: 1; width: 100%; max-width: 76rem; margin: 0 auto; padding: 1rem clamp(1rem, 4vw, 3rem) 2.5rem; }
+.stage { display: grid; justify-items: center; }
+.wheel { position: relative; width: min(100%, 66vh, 46rem); min-width: min(100%, 17rem); aspect-ratio: 1; margin-top: 1rem; }
+canvas { width: 100%; height: 100%; display: block; }
+.pointer { position: absolute; top: -3.5%; left: 50%; width: 8%; transform: translateX(-50%); filter: drop-shadow(0 3px 2px rgb(0 0 0 / 0.4)); }
+.pointer path { fill: var(--cream); }
+.pointer circle { fill: var(--ground); }
+
+.readout { display: grid; justify-items: center; align-content: start; text-align: center; min-height: 8.5rem; padding-top: 1rem; width: 100%; }
+.kicker { color: var(--soft); font-size: 1.125rem; }
+#current { font: 400 clamp(2rem, 6vw, 4.5rem)/1.1 var(--display); color: var(--cream); overflow-wrap: anywhere; text-wrap: balance; min-height: 1.1em; }
+.readout.moving #current { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.readout.won #current { color: var(--marigold); }
+@media (prefers-reduced-motion: no-preference) {
+  .readout.won #current { animation: land 0.5s cubic-bezier(0.2, 1.6, 0.4, 1); }
+  @keyframes land { from { transform: scale(0.82); } }
+}
+.warning { margin-top: 0.5rem; padding: 0.25rem 0.75rem; border-radius: 6px; background: var(--vermilion); color: #fff; font-weight: 600; }
+
+.winners { margin-top: 1.5rem; }
+h2 { margin: 0 0 0.75rem; font: 400 1.75rem/1.2 var(--display); }
+#no-winners { margin: 0; color: var(--soft); }
+#winners { list-style: none; margin: 0; padding: 0; }
+.winner { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: 0 1rem; align-items: baseline; padding: 0.65rem 0; border-top: 1px solid #34595b; }
+.winner .round, .winner time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.winner .name { font-size: 1.375rem; overflow-wrap: anywhere; }
+.winner .source { grid-column: 2 / -1; color: var(--soft); font-size: 0.9375rem; }
+.winner.trng .source { display: none; }
+.winner.fallback .source, .winner.simulated .source { color: #ffb3a3; font-weight: 600; }
+@media (max-width: 36rem) {
+  .winner { grid-template-columns: 1fr auto; }
+  .winner .name { grid-column: 1 / -1; grid-row: 1; }
+  .winner .source { grid-column: 1 / -1; }
+}
+
+footer { background: var(--deep); padding: 1.25rem clamp(1rem, 4vw, 3rem); display: grid; gap: 0.5rem; justify-items: center; }
+footer p { margin: 0; color: var(--soft); max-width: 68ch; }
+summary { cursor: pointer; padding: 0.25rem 0; }
+#verdict { display: inline-block; margin-left: 0.35rem; padding: 0.1rem 0.6rem; border-radius: 6px; background: #35585a; color: #fff; }
+.passed #verdict { background: var(--sky); color: #0d2629; }
+.failed #verdict { background: var(--vermilion); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1.5rem; margin: 0.75rem 0; }
+dt { color: var(--soft); }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+.offline { position: fixed; inset: auto 0 0; margin: 0; padding: 0.6rem 1rem; text-align: center; background: var(--marigold); color: #2b1d00; font-weight: 600; }

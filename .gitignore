@@ -1,0 +1,6 @@
+dist/
+*.exe
+*.dll
+state.json
+setup-code.txt
+*.log

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wheel of fortune</title>
+<link rel="icon" href="static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="static/public.css">
+<script type="module" src="static/public.js"></script>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <select class="language" data-t-label="language">
+    <option value="en" lang="en">English</option>
+    <option value="fr" lang="fr">Français</option>
+    <option value="es" lang="es">Español</option>
+  </select>
+</header>
+<main>
+  <section class="stage">
+    <div class="wheel">
+      <canvas id="wheel" aria-hidden="true"></canvas>
+      <svg class="pointer" viewBox="0 -11 40 63" aria-hidden="true"><path d="M20 50 4 15a17.5 17.5 0 1 1 32 0Z"/><circle cx="20" cy="17" r="6"/></svg>
+    </div>
+    <div class="readout" id="readout">
+      <span class="kicker" id="kicker"></span>
+      <strong id="current"></strong>
+      <span class="warning" id="warning" hidden></span>
+    </div>
+    <p class="sr-only" id="announce" aria-live="assertive"></p>
+  </section>
+  <section class="winners" aria-labelledby="winners-title">
+    <h2 id="winners-title" data-t="winners"></h2>
+    <p id="no-winners" data-t="noWinners"></p>
+    <ol id="winners"></ol>
+  </section>
+</main>
+<footer>
+  <p id="source"></p>
+  <details id="nist" hidden>
+    <summary><span data-t="nist"></span> <strong id="verdict"></strong></summary>
+    <dl id="nist-details"></dl>
+    <p data-t="nistNote"></p>
+  </details>
+</footer>
+<p class="offline" id="offline" role="status" hidden data-t="offline"></p>
+</body>
+</html>

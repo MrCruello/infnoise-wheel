@@ -1,0 +1,49 @@
+package trng
+
+import (
+	crand "crypto/rand"
+	"math"
+	"math/rand/v2"
+	"time"
+)
+
+// simulated models the analogue circuit of an Infinite Noise key. It exists for
+// development and tests; everything drawn from it is labelled as simulated.
+type simulated struct {
+	rng *rand.Rand
+	a   float64
+	odd byte
+}
+
+// OpenSimulated is an Opener for the software model.
+func OpenSimulated(string) (Device, error) {
+	var seed [32]byte
+	crand.Read(seed[:])
+	d := &simulated{rng: rand.New(rand.NewChaCha8(seed))}
+	d.a = d.rng.Float64()
+	return d, nil
+}
+
+func (d *simulated) step() byte {
+	const k = designK
+	d.a = math.Min(1, math.Max(0, d.a)) + (d.rng.Float64()-0.5)/1024
+	if d.a > 0.5 {
+		d.a = k*d.a - (k - 1)
+		return 1
+	}
+	d.a *= k
+	return 0
+}
+
+func (d *simulated) Exchange(in *[BlockBits]byte) error {
+	time.Sleep(time.Millisecond) // about as fast as the USB key
+	for i := 0; i < BlockBits; i += 2 {
+		odd, even := d.step(), d.step()
+		in[i] = odd << comp1
+		in[i+1] = even<<comp2 | odd<<comp1
+	}
+	return nil
+}
+
+func (d *simulated) Serial() string { return "SIMULATED" }
+func (d *simulated) Close() error   { return nil }

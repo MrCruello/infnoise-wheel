@@ -1,0 +1,48 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./... && GOOS=windows go vet ./...
+      - run: go test -race ./...
+  nist:
+    name: Estimators against NIST's own tool
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libbz2-dev libdivsufsort-dev libjsoncpp-dev libssl-dev libgmp-dev libmpfr-dev
+          git init -q "$RUNNER_TEMP/nist" && cd "$RUNNER_TEMP/nist"
+          git fetch -q --depth 1 https://github.com/usnistgov/SP800-90B_EntropyAssessment 87c104d0ed4cbc96103e7b8b38d6f2c7e0a6b289
+          git checkout -q FETCH_HEAD
+          make -C cpp non_iid
+          mkdir samples && cp bin/truerand_1bit.bin bin/biased-random-bits.bin samples/
+      - run: NIST_EA_NON_IID="$RUNNER_TEMP/nist/cpp/ea_non_iid" NIST_SAMPLES="$RUNNER_TEMP/nist/samples" go test -v -run NISTTool ./internal/sp80090b
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: go build -trimpath -o dist/wheel.exe ./cmd/wheel
+      - run: gcc -shared -O2 -static -o dist/fake-ftd2xx.dll test/fakeftd/ftd2xx.c
+      - name: Install and use the real service
+        shell: pwsh
+        run: ./test/windows-service.ps1 -Exe dist/wheel.exe -FakeKey dist/fake-ftd2xx.dll
